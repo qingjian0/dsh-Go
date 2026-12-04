@@ -9,6 +9,7 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
+import java.nio.file.LinkOption
 
 class TarExtractorTest {
     @Test fun zeroPagesBecomeHolesWithoutChangingContentOrLength() {
@@ -65,6 +66,28 @@ class TarExtractorTest {
             }
         } finally {
             dir.deleteRecursively()
+        }
+    }
+
+
+    @Test fun hardlinkDoesNotReadThroughSymlinkSource() {
+        val dir = Files.createTempDirectory("tar-hardlink-symlink").toFile()
+        val outside = Files.createTempFile("tar-outside", ".txt")
+        try {
+            Files.write(outside, "outside-secret".toByteArray())
+            Files.createSymbolicLink(File(dir, "link").toPath(), outside)
+            val header = ByteArray(512)
+            "copied".toByteArray().copyInto(header, 0)
+            "0000644\\u0000".toByteArray().copyInto(header, 100)
+            header[156] = '1'.code.toByte()
+            "link".toByteArray().copyInto(header, 157)
+            "ustar\\u0000".toByteArray().copyInto(header, 257)
+            TarExtractor(dir) {}.extractDecoded(ByteArrayInputStream(header + ByteArray(1024)))
+            assertTrue(!File(dir, "copied").exists())
+            assertTrue(Files.isSymbolicLink(File(dir, "link").toPath()))
+        } finally {
+            dir.deleteRecursively()
+            Files.deleteIfExists(outside)
         }
     }
 
