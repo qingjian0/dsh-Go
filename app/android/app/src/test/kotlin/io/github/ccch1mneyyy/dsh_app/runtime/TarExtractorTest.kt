@@ -112,6 +112,26 @@ class TarExtractorTest {
         }
     }
 
+
+    @Test fun rejectsTerminalParentTraversalWithoutTouchingRoot() {
+        val dir = Files.createTempDirectory("tar-parent-traversal").toFile()
+        val sentinel = File(dir, "keep.txt").apply { writeText("keep") }
+        try {
+            val header = ByteArray(512)
+            "nested/..".toByteArray().copyInto(header, 0)
+            "0000644\\u0000".toByteArray().copyInto(header, 100)
+            "%011o\\u0000".format(4).toByteArray().copyInto(header, 124)
+            header[156] = '0'.code.toByte()
+            "ustar\\u0000".toByteArray().copyInto(header, 257)
+            val payload = "evil".toByteArray()
+            val tar = header + payload + ByteArray(508) + ByteArray(1024)
+            TarExtractor(dir) {}.extractDecoded(ByteArrayInputStream(tar))
+            assertTrue("root sentinel must survive", sentinel.readText() == "keep")
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     private fun entry(name: String, data: ByteArray): ByteArray {
         val header = ByteArray(512)
         name.toByteArray().copyInto(header, 0)
