@@ -98,6 +98,7 @@ class TarExtractor(
             zeroBlocks = 0
             val type = header[156].toInt().toChar()
             var size = paxSize ?: parseNumber(header, 124, 12)
+            if (size < 0) throw IOException("negative tar entry size")
             when (type) {
                 'L' -> { longName = readString(input, size); continue }
                 'K' -> { longLink = readString(input, size); continue }
@@ -223,6 +224,7 @@ class TarExtractor(
     }
 
     private fun readString(input: InputStream, size: Long): String {
+        if (size < 0 || size > MAX_METADATA_SIZE) throw IOException("invalid tar metadata size: $size")
         val buf = ByteArray(size.toInt())
         if (!readFully(input, buf)) throw IOException("truncated tar header data")
         skip(input, padded(size) - size)
@@ -296,10 +298,18 @@ class TarExtractor(
         }
     }
 
-    private fun padded(size: Long): Long = (size + BLOCK - 1) / BLOCK * BLOCK
+    private fun padded(size: Long): Long {
+        if (size < 0) throw IOException("negative tar entry size")
+        val remainder = size % BLOCK
+        if (remainder == 0L) return size
+        val padding = BLOCK - remainder
+        if (size > Long.MAX_VALUE - padding) throw IOException("tar entry size overflow")
+        return size + padding
+    }
 
     companion object {
         private const val BLOCK = 512
         private const val PAGE = 4096
+        private const val MAX_METADATA_SIZE = 1 shl 20
     }
 }
