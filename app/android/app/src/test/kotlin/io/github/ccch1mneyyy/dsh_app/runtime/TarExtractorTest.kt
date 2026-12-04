@@ -91,6 +91,27 @@ class TarExtractorTest {
         }
     }
 
+
+    @Test fun malformedPaxRecordLengthIsRejected() {
+        val payload = "999 path=escape\\n".toByteArray()
+        val header = ByteArray(512)
+        "PaxHeader".toByteArray().copyInto(header, 0)
+        "%011o\\u0000".format(payload.size).toByteArray().copyInto(header, 124)
+        header[156] = 'x'.code.toByte()
+        val tar = header + payload + ByteArray((512 - payload.size % 512) % 512) + ByteArray(1024)
+        val dir = Files.createTempDirectory("tar-bad-pax").toFile()
+        try {
+            try {
+                TarExtractor(dir) {}.extractDecoded(ByteArrayInputStream(tar))
+                throw AssertionError("out-of-bounds pax record must be rejected")
+            } catch (_: IOException) {
+                // Expected: record length cannot extend beyond its pax header.
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     private fun entry(name: String, data: ByteArray): ByteArray {
         val header = ByteArray(512)
         name.toByteArray().copyInto(header, 0)
