@@ -12,6 +12,31 @@ import java.security.DigestInputStream
 import java.security.MessageDigest
 import org.json.JSONObject
 
+private class ProgressCountingInputStream(
+    input: InputStream,
+    private val onRead: (Long) -> Unit,
+) : FilterInputStream(input) {
+    private var count = 0L
+
+    override fun read(): Int {
+        val value = super.read()
+        if (value >= 0) {
+            count++
+            onRead(count)
+        }
+        return value
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        val read = super.read(buffer, offset, length)
+        if (read > 0) {
+            count += read
+            onRead(count)
+        }
+        return read
+    }
+}
+
 private class DigestCountingInputStream(
     input: InputStream,
     val digest: MessageDigest,
@@ -154,8 +179,14 @@ class RuntimeInstaller(
                         { AssetSeekableInputStream(context.assets.openFd(assetPath)) }, progress,
                     )
                 } else {
-                    val raw = context.assets.open(assetPath, AssetManager.ACCESS_STREAMING)
-                    if (archive.asset.endsWith(".gz")) GZIPInputStream(raw, 1 shl 16) else raw
+                    val raw = ProgressCountingInputStream(
+                        context.assets.open(assetPath, AssetManager.ACCESS_STREAMING), progress,
+                    )
+                    when {
+                        archive.asset.endsWith(".gz") -> GZIPInputStream(raw, 1 shl 16)
+                        archive.asset.endsWith(".xz") -> XZInputStream(raw)
+                        else -> raw
+                    }
                 }
                 val tarVerifier = if (archive.tarBytes != null || archive.tarSha256 != null) {
                     DigestCountingInputStream(decoded, MessageDigest.getInstance("SHA-256"))
