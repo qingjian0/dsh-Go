@@ -126,6 +126,9 @@ class TarExtractor(
             }
             when (type) {
                 '5' -> {
+                    // mkdirs() follows a final-component symlink; remove it first so a
+                    // directory header cannot chmod or otherwise act on an external target.
+                    if (isSymlink(target)) deleteIfExists(target)
                     target.mkdirs()
                     deferredDirModes += target to (if (mode == 0) 0x1ED else mode) // 0755
                 }
