@@ -5,11 +5,15 @@ import io.github.ccch1mneyyy.dsh_app.R
 import android.content.Context
 import android.content.res.AssetManager
 import java.io.File
+import java.io.FilterInputStream
+import java.io.InputStream
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.StandardOpenOption
 import java.security.DigestInputStream
 import java.security.MessageDigest
+import java.util.zip.GZIPInputStream
+import org.tukaani.xz.XZInputStream
 import org.json.JSONObject
 
 private class ProgressCountingInputStream(
