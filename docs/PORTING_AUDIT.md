@@ -49,9 +49,9 @@ The requested labels `FastPicker`, accessibility IPC queue, and embedding cache 
 
 ## CI facts and current limitation
 
-`.github/workflows/ci.yml` declares `pull_request` against `main`, `push` to `main`, and `workflow_dispatch`. A normal push to `dev/full-implementation` does **not** trigger this workflow. Its Android job runs JVM unit tests; the inspected section does not build a release APK. The workflow also contains Flutter analyze/test, Dart package tests, runtime/bridge tests and other checks.
+`.github/workflows/ci.yml` originally declared `pull_request` against `main`, `push` to `main`, and `workflow_dispatch`. The development branch now adds `dev/full-implementation` to the push trigger, so future pushes should request the same full CI workflow. Its Android job runs JVM unit tests; it does not build a release APK. The workflow also contains Flutter analyze/test, Dart package tests, runtime/bridge tests and other checks.
 
-The fork branch therefore needs either a manually dispatched workflow run (not available through the current GitHub actions exposed in this session) or a deliberate CI-trigger change before its commits receive this workflow's validation. No CI run or APK build is claimed by this audit.
+After the trigger change, GitHub reported zero workflow runs and zero check runs for the new commit. The workflow trigger is committed and read-back verified, but execution is not yet confirmed; repository Actions may need to be enabled for this fork. No CI pass or APK build is claimed by this audit.
 
 ## Next implementation sequence
 
