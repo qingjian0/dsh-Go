@@ -34,7 +34,7 @@ class RuntimeManifestTest {
         assertEquals(listOf("engine-arm64-v8a.tar.xz"), manifest.archivesForInstall(true).map { it.asset })
         assertEquals(1380L, requiredRuntimeInstallSpace(manifest.archivesForInstall(false)))
         assertEquals(230L, requiredRuntimeInstallSpace(manifest.archivesForInstall(true)))
-        assertEquals(1200L, manifest.archives.first().tarBytes)
+        assertEquals(2024L, manifest.archives.first().tarBytes)
         assertEquals("b".repeat(64), manifest.archives.first().tarSha256)
     }
 
@@ -67,12 +67,12 @@ class RuntimeManifestTest {
 
     @Test fun layeredTarIntegrityMetadataIsEnforced() {
         val archive = RuntimeManifest.fromJson(layered()).archives.first()
-        verifyRuntimeTar(archive, 1200L, "b".repeat(64))
+        verifyRuntimeTar(archive, 2024L, "b".repeat(64))
         assertThrows(IllegalStateException::class.java) {
-            verifyRuntimeTar(archive, 1199L, "b".repeat(64))
+            verifyRuntimeTar(archive, 2023L, "b".repeat(64))
         }
         assertThrows(IllegalStateException::class.java) {
-            verifyRuntimeTar(archive, 1200L, "c".repeat(64))
+            verifyRuntimeTar(archive, 2024L, "c".repeat(64))
         }
     }
 
