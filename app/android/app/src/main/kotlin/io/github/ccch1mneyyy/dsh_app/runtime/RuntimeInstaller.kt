@@ -12,6 +12,41 @@ import java.security.DigestInputStream
 import java.security.MessageDigest
 import org.json.JSONObject
 
+private class DigestCountingInputStream(
+    input: InputStream,
+    private val digest: MessageDigest,
+) : FilterInputStream(input) {
+    var count: Long = 0
+        private set
+
+    override fun read(): Int {
+        val value = super.read()
+        if (value >= 0) {
+            digest.update(value.toByte())
+            count++
+        }
+        return value
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        val read = super.read(buffer, offset, length)
+        if (read > 0) {
+            digest.update(buffer, offset, read)
+            count += read
+        }
+        return read
+    }
+}
+
+internal fun verifyRuntimeTar(archive: RuntimeArchive, actualBytes: Long, actualSha256: String) {
+    if (archive.tarBytes != null && archive.tarBytes != actualBytes) {
+        throw IllegalStateException("runtime tar size mismatch for ${archive.asset}")
+    }
+    if (archive.tarSha256 != null && !archive.tarSha256.equals(actualSha256, ignoreCase = true)) {
+        throw IllegalStateException("runtime tar checksum mismatch for ${archive.asset}")
+    }
+}
+
 /**
  * Unpacks the bundled rootfs into app-private storage.
  *
@@ -90,28 +125,46 @@ class RuntimeInstaller(
             timed("verify") {
                 // Parallel readers revisit compressed bytes; hash each selected asset once, in order.
                 val digest = MessageDigest.getInstance("SHA-256")
+                var compressedBytes = 0L
                 DigestInputStream(context.assets.open(assetPath, AssetManager.ACCESS_STREAMING), digest).use { input ->
                     val buffer = ByteArray(1 shl 16)
-                    while (input.read(buffer) >= 0) {}
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        if (read == 0) {
+                            if (input.read() < 0) break
+                            compressedBytes++
+                        } else {
+                            compressedBytes += read
+                        }
+                    }
                 }
                 val actual = digest.digest().joinToString("") { "%02x".format(it) }
                 val expected = archive.sha256
-                if (expected != null && !expected.equals(actual, ignoreCase = true)) {
+                if ((expected != null && !expected.equals(actual, ignoreCase = true)) ||
+                    (archive.bytes > 0 && archive.bytes != compressedBytes)) {
                     staging.deleteRecursivelySafely()
                     throw IllegalStateException(AppStrings.get(context, R.string.service_package_checksum_failed))
                 }
             }
             timed("extract") {
                 val extractor = TarExtractor(staging, progress)
-                if (archive.asset.endsWith(".xz") && assetLengths[index] > 0) {
-                    val decoded = ParallelXZInputStream.open(
+                val decoded: InputStream = if (archive.asset.endsWith(".xz") && assetLengths[index] > 0) {
+                    ParallelXZInputStream.open(
                         { AssetSeekableInputStream(context.assets.openFd(assetPath)) }, progress,
                     )
-                    extractor.extractDecoded(decoded)
                 } else {
-                    context.assets.open(assetPath, AssetManager.ACCESS_STREAMING).use { raw ->
-                        extractor.extract(raw, archive.asset)
-                    }
+                    val raw = context.assets.open(assetPath, AssetManager.ACCESS_STREAMING)
+                    if (archive.asset.endsWith(".gz")) GZIPInputStream(raw, 1 shl 16) else raw
+                }
+                val tarVerifier = if (archive.tarBytes != null || archive.tarSha256 != null) {
+                    DigestCountingInputStream(decoded, MessageDigest.getInstance("SHA-256"))
+                } else null
+                val tarInput = tarVerifier ?: decoded
+                extractor.extractDecoded(tarInput)
+                if (tarVerifier != null) {
+                    val tarHash = tarVerifier.digest.digest().joinToString("") { "%02x".format(it) }
+                    verifyRuntimeTar(archive, tarVerifier.count, tarHash)
                 }
             }
             completed += totals[index]
