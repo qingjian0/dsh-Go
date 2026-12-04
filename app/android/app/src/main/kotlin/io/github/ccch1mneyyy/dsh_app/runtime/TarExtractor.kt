@@ -136,7 +136,7 @@ class TarExtractor(
                 '2' -> {
                     target.parentFile?.mkdirs()
                     deleteIfExists(target)
-                    Os.symlink(link, target.path)
+                    Files.createSymbolicLink(target.toPath(), File(link).toPath())
                 }
                 '1' -> {
                     val source = resolve(link)
