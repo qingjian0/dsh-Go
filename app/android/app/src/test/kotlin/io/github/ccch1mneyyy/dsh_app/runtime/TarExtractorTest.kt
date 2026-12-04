@@ -160,10 +160,10 @@ class TarExtractorTest {
         try {
             val linkHeader = ByteArray(512)
             "pivot".toByteArray().copyInto(linkHeader, 0)
-            "0000777\\u0000".toByteArray().copyInto(linkHeader, 100)
+            "0000777\u0000".toByteArray().copyInto(linkHeader, 100)
             linkHeader[156] = '2'.code.toByte()
             outside.toFile().absolutePath.toByteArray().copyInto(linkHeader, 157)
-            "ustar\\u0000".toByteArray().copyInto(linkHeader, 257)
+            "ustar\u0000".toByteArray().copyInto(linkHeader, 257)
 
             val payload = "must-not-escape".toByteArray()
             val tar = linkHeader + ByteArray(512) + entry("pivot/escape.txt", payload) + ByteArray(1024)
