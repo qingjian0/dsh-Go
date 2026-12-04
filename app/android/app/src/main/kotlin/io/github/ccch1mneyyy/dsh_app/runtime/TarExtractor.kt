@@ -44,6 +44,18 @@ class TarExtractor(
         }
     }
 
+    private class ProgressInputStream(input: InputStream) : FilterInputStream(input) {
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            if (length == 0) return 0
+            val count = super.read(buffer, offset, length)
+            if (count != 0) return count
+            val one = super.read()
+            if (one < 0) return -1
+            buffer[offset] = one.toByte()
+            return 1
+        }
+    }
+
     private val rootCanonical: String = root.canonicalPath
     private val deferredDirModes = ArrayList<Pair<File, Int>>()
     private val copyBuffer = ByteArray(1 shl 16)
@@ -59,7 +71,7 @@ class TarExtractor(
     }
 
     fun extractDecoded(decoded: InputStream) {
-        decoded.buffered(1 shl 16).use {
+        ProgressInputStream(decoded).buffered(1 shl 16).use {
             readArchive(it)
             // Consume the tar's trailing padding so the whole compressed asset is read
             // (callers may be hashing the raw stream).
