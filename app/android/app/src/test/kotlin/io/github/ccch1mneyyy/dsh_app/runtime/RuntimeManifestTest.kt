@@ -34,6 +34,8 @@ class RuntimeManifestTest {
         assertEquals(listOf("engine-arm64-v8a.tar.xz"), manifest.archivesForInstall(true).map { it.asset })
         assertEquals(1380L, requiredRuntimeInstallSpace(manifest.archivesForInstall(false)))
         assertEquals(230L, requiredRuntimeInstallSpace(manifest.archivesForInstall(true)))
+        assertEquals(1200L, manifest.archives.first().tarBytes)
+        assertEquals("b".repeat(64), manifest.archives.first().tarSha256)
     }
 
     @Test fun incompleteLayeredManifestsCannotFallBackToLegacyExtraction() {
@@ -61,6 +63,17 @@ class RuntimeManifestTest {
         val missingTarDigest = layered()
         missingTarDigest.getJSONObject("layers").getJSONObject("engine").remove("tarSha256")
         blocked(missingTarDigest)
+    }
+
+    @Test fun layeredTarIntegrityMetadataIsEnforced() {
+        val archive = RuntimeManifest.fromJson(layered()).archives.first()
+        verifyRuntimeTar(archive, 1200L, "b".repeat(64))
+        assertThrows(IllegalStateException::class.java) {
+            verifyRuntimeTar(archive, 1199L, "b".repeat(64))
+        }
+        assertThrows(IllegalStateException::class.java) {
+            verifyRuntimeTar(archive, 1200L, "c".repeat(64))
+        }
     }
 
     @Test fun legacyUnknownUnpackedSizeKeepsTheExistingSpaceEstimate() {
