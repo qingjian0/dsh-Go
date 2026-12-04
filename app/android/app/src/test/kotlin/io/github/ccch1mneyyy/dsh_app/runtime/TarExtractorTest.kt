@@ -78,10 +78,10 @@ class TarExtractorTest {
             Files.createSymbolicLink(File(dir, "link").toPath(), outside)
             val header = ByteArray(512)
             "copied".toByteArray().copyInto(header, 0)
-            "0000644\\u0000".toByteArray().copyInto(header, 100)
+            "0000644\u0000".toByteArray().copyInto(header, 100)
             header[156] = '1'.code.toByte()
             "link".toByteArray().copyInto(header, 157)
-            "ustar\\u0000".toByteArray().copyInto(header, 257)
+            "ustar\u0000".toByteArray().copyInto(header, 257)
             TarExtractor(dir) {}.extractDecoded(ByteArrayInputStream(header + ByteArray(1024)))
             assertTrue(!File(dir, "copied").exists())
             assertTrue(Files.isSymbolicLink(File(dir, "link").toPath()))
@@ -93,10 +93,10 @@ class TarExtractorTest {
 
 
     @Test fun malformedPaxRecordLengthIsRejected() {
-        val payload = "999 path=escape\\n".toByteArray()
+        val payload = "999 path=escape\n".toByteArray()
         val header = ByteArray(512)
         "PaxHeader".toByteArray().copyInto(header, 0)
-        "%011o\\u0000".format(payload.size).toByteArray().copyInto(header, 124)
+        "%011o\u0000".format(payload.size).toByteArray().copyInto(header, 124)
         header[156] = 'x'.code.toByte()
         val tar = header + payload + ByteArray((512 - payload.size % 512) % 512) + ByteArray(1024)
         val dir = Files.createTempDirectory("tar-bad-pax").toFile()
