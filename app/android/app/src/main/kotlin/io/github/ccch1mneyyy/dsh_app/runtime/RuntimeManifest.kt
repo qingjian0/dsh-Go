@@ -8,6 +8,9 @@ data class RuntimeArchive(
     val bytes: Long,
     val sha256: String?,
     val uncompressedBytes: Long,
+    /** Decoded tar stream integrity, present in schema-2 layered manifests. */
+    val tarBytes: Long? = null,
+    val tarSha256: String? = null,
 )
 
 /**
@@ -54,7 +57,8 @@ data class RuntimeManifest(
                         val digest = layer.getString("sha256")
                         val tarDigest = layer.getString("tarSha256")
                         RuntimeArchive(layer.getString("asset"), layer.getLong("bytes"),
-                            digest, layer.getLong("uncompressedBytes")).also {
+                            digest, layer.getLong("uncompressedBytes"),
+                            layer.getLong("tarBytes"), tarDigest).also {
                             require(it.bytes > 0 && it.uncompressedBytes >= 0 &&
                                 layer.getLong("tarBytes") >= 0 &&
                                 it.asset in listOf("$name-$abi.tar.xz", "$name-$abi.tar.gz") &&
