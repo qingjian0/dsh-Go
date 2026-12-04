@@ -8,6 +8,8 @@ import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.nio.ByteBuffer
+import java.nio.file.LinkOption
+import java.nio.file.Files
 import java.util.zip.GZIPInputStream
 import org.tukaani.xz.XZInputStream
 
@@ -132,7 +134,7 @@ class TarExtractor(
                     val source = resolve(link)
                     target.parentFile?.mkdirs()
                     deleteIfExists(target)
-                    if (source != null && source.isFile) {
+                    if (source != null && Files.isRegularFile(source.toPath(), LinkOption.NOFOLLOW_LINKS)) {
                         FileInputStream(source).use { src -> FileOutputStream(target).use { src.copyTo(it, 1 shl 16) } }
                         chmod(target, mode)
                     }
