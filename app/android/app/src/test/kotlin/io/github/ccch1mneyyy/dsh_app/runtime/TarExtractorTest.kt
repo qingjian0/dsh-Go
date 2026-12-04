@@ -153,6 +153,28 @@ class TarExtractorTest {
         }
     }
 
+
+    @Test fun base256SizeOverflowCannotWrapToSmallPositiveValue() {
+        val header = ByteArray(512)
+        "overflow".toByteArray().copyInto(header, 0)
+        header[124] = 0x80.toByte()
+        header[127] = 0x01
+        header[135] = 0x01
+        header[156] = '0'.code.toByte()
+        val dir = Files.createTempDirectory("tar-base256-overflow").toFile()
+        try {
+            try {
+                TarExtractor(dir) {}.extractDecoded(ByteArrayInputStream(header + byteArrayOf(0x41) + ByteArray(1023)))
+                throw AssertionError("overflowing base-256 size must be rejected")
+            } catch (_: IOException) {
+                // The 96-bit encoded size must not wrap to a one-byte file.
+            }
+            assertTrue(!File(dir, "overflow").exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     private fun entry(name: String, data: ByteArray): ByteArray {
         val header = ByteArray(512)
         name.toByteArray().copyInto(header, 0)
