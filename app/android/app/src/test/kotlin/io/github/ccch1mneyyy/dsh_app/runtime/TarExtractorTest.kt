@@ -6,6 +6,7 @@ import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.FilterInputStream
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
 
@@ -43,6 +44,25 @@ class TarExtractorTest {
         try {
             TarExtractor(dir) {}.extractDecoded(zeroBulkReads)
             assertArrayEquals(payload, File(dir, "payload").readBytes())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+
+    @Test fun negativeTarEntrySizeIsRejected() {
+        val header = ByteArray(512)
+        "bad".toByteArray().copyInto(header, 0)
+        "-1".toByteArray().copyInto(header, 124)
+        header[156] = '0'.code.toByte()
+        val dir = Files.createTempDirectory("tar-negative-size").toFile()
+        try {
+            try {
+                TarExtractor(dir) {}.extractDecoded(ByteArrayInputStream(header + ByteArray(1024)))
+                throw AssertionError("negative tar size should be rejected")
+            } catch (_: IOException) {
+                // Expected: malformed sizes must not reach copy/skip arithmetic.
+            }
         } finally {
             dir.deleteRecursively()
         }
