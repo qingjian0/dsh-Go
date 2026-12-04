@@ -53,6 +53,25 @@ class ParallelXZInputStreamTest {
         f.allClosed()
     }
 
+    @Test fun closePreservesInterruptAndClosesBothDecoders() = Fixture().use { f ->
+        f.archive(List(2) { pattern(it, 4 * 1024 * 1024) })
+        val stream = ParallelXZInputStream.open(f::factory)
+        val interrupted = java.util.concurrent.atomic.AtomicBoolean(false)
+        val failure = java.util.concurrent.atomic.AtomicReference<Throwable?>()
+        val closer = Thread {
+            Thread.currentThread().interrupt()
+            try { stream.close() } catch (t: Throwable) { failure.set(t) }
+            interrupted.set(Thread.currentThread().isInterrupted)
+        }
+        closer.start()
+        closer.join(10_000)
+        assertFalse("close did not finish", closer.isAlive)
+        assertNull(failure.get())
+        assertTrue("close must preserve the caller's interrupt flag", interrupted.get())
+        stream.close()
+        f.allClosed()
+    }
+
     @Test fun orderedBytesAcrossEightBlocksAndProgressCompletesOnlyOnConsumption() = Fixture().use { f ->
         val blocks = List(8) { pattern(it) }; f.archive(blocks)
         val progress = mutableListOf<Long>()
