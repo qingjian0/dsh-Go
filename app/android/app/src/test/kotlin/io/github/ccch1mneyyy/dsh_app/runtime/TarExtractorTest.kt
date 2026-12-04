@@ -4,7 +4,9 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
+import java.io.FilterInputStream
 import java.io.File
+import java.io.InputStream
 import java.nio.file.Files
 
 class TarExtractorTest {
@@ -25,6 +27,22 @@ class TarExtractorTest {
                     .inputStream.bufferedReader().readText().trim().toLong()
                 assertTrue("$blocks blocks", blocks * 512 <= 4 * 4096)
             }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+
+    @Test fun zeroLengthBulkReadsStillMakeProgress() {
+        val payload = "zero-read-regression".toByteArray()
+        val tar = entry("payload", payload) + ByteArray(1024)
+        val zeroBulkReads = object : FilterInputStream(ByteArrayInputStream(tar)) {
+            override fun read(b: ByteArray, off: Int, len: Int): Int = 0
+        }
+        val dir = Files.createTempDirectory("tar-zero-read").toFile()
+        try {
+            TarExtractor(dir) {}.extractDecoded(zeroBulkReads)
+            assertArrayEquals(payload, File(dir, "payload").readBytes())
         } finally {
             dir.deleteRecursively()
         }
