@@ -359,7 +359,6 @@ os.replace(sys.argv[1], sys.argv[2])
                         expected_calls.append(archive)
                     else:
                         expected_calls.append(cas)
-                    expected_calls.append(cas) if pkg == "proot" else None
                     before = len(self.calls())
                     entry = ('PIN["$TEST_NAME"]="$EXPECTED"\n'
                              f'value="$(termux_deb {pkg} {version} {arch})"\nprintf "%s" "$value"')
