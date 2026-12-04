@@ -94,7 +94,7 @@ jobs:
           sha256sum "$APK"
           ls -lh "$APK"
 
-      - uses: actions/upload-artifact@cf430e030ddb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@v4
         with:
           name: dsh-go-arm64-release-validation
           path: app/build/app/outputs/flutter-apk/app-arm64-release.apk
