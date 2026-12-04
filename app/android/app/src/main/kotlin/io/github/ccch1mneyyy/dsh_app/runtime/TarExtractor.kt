@@ -232,7 +232,7 @@ class TarExtractor(
                 throw IOException("pax record length out of bounds")
             }
             val recordEnd = offset + recordLength
-            if (bytes[recordEnd - 1] != '\\n'.code.toByte()) {
+            if (bytes[recordEnd - 1] != '\n'.code.toByte()) {
                 throw IOException("pax record missing newline")
             }
             val contentStart = space + 1
