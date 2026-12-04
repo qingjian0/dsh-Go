@@ -61,6 +61,10 @@ internal class ParallelXZInputStream private constructor(
     }
 
     override fun read(bytes: ByteArray, off: Int, len: Int): Int {
+        // Match InputStream's argument contract even after the final block has been consumed.
+        if (off < 0 || len < 0 || off > bytes.size - len) {
+            throw IndexOutOfBoundsException("off=$off len=$len size=${bytes.size}")
+        }
         if (closed) throw IOException("xz stream closed")
         if (len == 0) return 0
         try {
