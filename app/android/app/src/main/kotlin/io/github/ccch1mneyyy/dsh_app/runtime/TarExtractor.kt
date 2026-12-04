@@ -106,7 +106,11 @@ class TarExtractor(
                 'K' -> { longLink = readString(input, size); continue }
                 'x' -> {
                     val pax = parsePax(readString(input, size))
-                    paxPath = pax["path"]; paxLink = pax["linkpath"]; paxSize = pax["size"]?.toLongOrNull()
+                    paxPath = pax["path"]
+                    paxLink = pax["linkpath"]
+                    paxSize = pax["size"]?.toLongOrNull()
+                        ?: if (pax.containsKey("size")) throw IOException("invalid pax size") else null
+                    if (paxSize != null && paxSize < 0) throw IOException("negative pax size")
                     continue
                 }
                 'g' -> { skip(input, padded(size)); continue }
@@ -211,16 +215,33 @@ class TarExtractor(
 
     private fun parsePax(text: String): Map<String, String> {
         val out = HashMap<String, String>()
-        var i = 0
         val bytes = text.toByteArray(Charsets.UTF_8)
-        while (i < bytes.size) {
-            var sp = i
-            while (sp < bytes.size && bytes[sp] != ' '.code.toByte()) sp++
-            val len = String(bytes, i, sp - i, Charsets.US_ASCII).toIntOrNull() ?: break
-            val record = String(bytes, sp + 1, len - (sp - i) - 2, Charsets.UTF_8) // minus trailing \n
-            val eq = record.indexOf('=')
-            if (eq > 0) out[record.substring(0, eq)] = record.substring(eq + 1)
-            i += len
+        var offset = 0
+        while (offset < bytes.size) {
+            var space = offset
+            while (space < bytes.size && bytes[space] != ' '.code.toByte()) space++
+            if (space == bytes.size) throw IOException("malformed pax record length")
+            val lengthText = String(bytes, offset, space - offset, Charsets.US_ASCII)
+            if (lengthText.isEmpty() || lengthText.any { it !in '0'..'9' }) {
+                throw IOException("malformed pax record length")
+            }
+            val recordLength = lengthText.toIntOrNull()
+                ?: throw IOException("pax record length overflow")
+            val prefixLength = space - offset + 1
+            if (recordLength < prefixLength + 2 || recordLength > bytes.size - offset) {
+                throw IOException("pax record length out of bounds")
+            }
+            val recordEnd = offset + recordLength
+            if (bytes[recordEnd - 1] != '\\n'.code.toByte()) {
+                throw IOException("pax record missing newline")
+            }
+            val contentStart = space + 1
+            val contentLength = recordEnd - contentStart - 1
+            val record = String(bytes, contentStart, contentLength, Charsets.UTF_8)
+            val equals = record.indexOf('=')
+            if (equals <= 0) throw IOException("malformed pax key/value")
+            out[record.substring(0, equals)] = record.substring(equals + 1)
+            offset = recordEnd
         }
         return out
     }
