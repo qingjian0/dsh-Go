@@ -119,10 +119,10 @@ class TarExtractorTest {
         try {
             val header = ByteArray(512)
             "nested/..".toByteArray().copyInto(header, 0)
-            "0000644\\u0000".toByteArray().copyInto(header, 100)
-            "%011o\\u0000".format(4).toByteArray().copyInto(header, 124)
+            "0000644\u0000".toByteArray().copyInto(header, 100)
+            "%011o\u0000".format(4).toByteArray().copyInto(header, 124)
             header[156] = '0'.code.toByte()
-            "ustar\\u0000".toByteArray().copyInto(header, 257)
+            "ustar\u0000".toByteArray().copyInto(header, 257)
             val payload = "evil".toByteArray()
             val tar = header + payload + ByteArray(508) + ByteArray(1024)
             TarExtractor(dir) {}.extractDecoded(ByteArrayInputStream(tar))
