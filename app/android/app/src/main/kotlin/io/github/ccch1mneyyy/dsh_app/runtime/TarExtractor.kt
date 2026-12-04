@@ -7,6 +7,7 @@ import java.io.FileOutputStream
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.math.BigInteger
 import java.nio.ByteBuffer
 import java.nio.file.LinkOption
 import java.nio.file.Files
@@ -211,12 +212,24 @@ class TarExtractor(
 
     private fun parseNumber(h: ByteArray, off: Int, len: Int): Long {
         if (h[off].toInt() and 0x80 != 0) { // GNU base-256
-            var v = (h[off].toLong() and 0x7F)
-            for (i in off + 1 until off + len) v = (v shl 8) or (h[i].toLong() and 0xFF)
-            return v
+            // Base-256 fields are signed. Keep the value in BigInteger until its
+            // representability as a non-negative Long has been established.
+            if (h[off].toInt() and 0x40 != 0) throw IOException("negative tar numeric field")
+            val encoded = h.copyOfRange(off, off + len)
+            encoded[0] = (encoded[0].toInt() and 0x7F).toByte()
+            val value = BigInteger(1, encoded)
+            if (value > BigInteger.valueOf(Long.MAX_VALUE)) {
+                throw IOException("tar numeric field overflow")
+            }
+            return value.toLong()
         }
         val s = cString(h, off, len).trim()
-        return if (s.isEmpty()) 0 else s.toLong(8)
+        if (s.isEmpty()) return 0
+        return try {
+            s.toLong(8)
+        } catch (_: NumberFormatException) {
+            throw IOException("invalid tar octal field")
+        }
     }
 
     private fun parsePax(text: String): Map<String, String> {
