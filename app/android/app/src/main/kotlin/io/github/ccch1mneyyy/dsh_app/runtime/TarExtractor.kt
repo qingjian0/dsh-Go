@@ -63,7 +63,7 @@ class TarExtractor(
             readArchive(it)
             // Consume the tar's trailing padding so the whole compressed asset is read
             // (callers may be hashing the raw stream).
-            while (it.read(copyBuffer) >= 0) {}
+            while (readSome(it, copyBuffer, 0, copyBuffer.size) >= 0) {}
         }
         // Directory modes last, so read-only directories can still be populated.
         for ((dir, mode) in deferredDirModes.asReversed()) chmod(dir, mode)
@@ -251,7 +251,7 @@ class TarExtractor(
     private fun readFully(input: InputStream, buf: ByteArray, len: Int = buf.size): Boolean {
         var off = 0
         while (off < len) {
-            val n = input.read(buf, off, len - off)
+            val n = readSome(input, buf, off, len - off)
             if (n < 0) {
                 if (off == 0) return false
                 throw IOException("truncated tar block")
@@ -261,11 +261,24 @@ class TarExtractor(
         return true
     }
 
+    /**
+     * Some InputStream implementations may return zero for a non-empty read.
+     * Force progress with a single-byte read so callers cannot spin forever.
+     */
+    private fun readSome(input: InputStream, buf: ByteArray, off: Int, len: Int): Int {
+        val count = input.read(buf, off, len)
+        if (count != 0) return count
+        val one = input.read()
+        if (one < 0) return -1
+        buf[off] = one.toByte()
+        return 1
+    }
+
     private fun skip(input: InputStream, n: Long) {
         var left = n
         val buf = copyBuffer
         while (left > 0) {
-            val r = input.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+            val r = readSome(input, buf, 0, minOf(buf.size.toLong(), left).toInt())
             if (r < 0) throw IOException("truncated tar padding")
             left -= r
         }
