@@ -176,17 +176,17 @@ class TarExtractor(
 
     private fun deleteIfExists(file: File) {
         try {
-            Os.lstat(file.path)
+            if (!Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS)) return
             if (file.isDirectory && !isSymlink(file)) file.deleteRecursively() else file.delete()
         } catch (_: Exception) {
-            // does not exist
+            // Best effort: extraction will fail on the subsequent write if removal was required.
         }
     }
 
     private fun isSymlink(file: File): Boolean = try {
         android.system.OsConstants.S_ISLNK(Os.lstat(file.path).st_mode)
     } catch (_: Exception) {
-        false
+        Files.isSymbolicLink(file.toPath())
     }
 
     private fun chmod(file: File, mode: Int) {
