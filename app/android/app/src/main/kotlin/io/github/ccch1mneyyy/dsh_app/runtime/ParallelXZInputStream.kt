@@ -116,7 +116,8 @@ internal class ParallelXZInputStream private constructor(
             var failure: Throwable? = null
             try { decoders[0].close() } catch (t: Throwable) { failure = t }
             try { decoders[1].close() } catch (t: Throwable) {
-                if (failure == null) failure = t else failure.addSuppressed(t)
+                val prior = failure
+                if (prior == null) failure = t else prior.addSuppressed(t)
             }
             failure?.let {
                 if (it is IOException) throw it
