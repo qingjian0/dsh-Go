@@ -162,6 +162,9 @@ class TarExtractor(
     private fun resolve(name: String): File? {
         val clean = name.trimStart('/').removePrefix("./").trimEnd('/')
         if (clean.isEmpty() || clean == ".") return null
+        // Checking only the parent is insufficient for terminal segments such as "dir/..":
+        // their parent may be inside root while the target itself resolves to root or above.
+        if (clean.split('/').any { it == ".." }) return null
         val file = File(root, clean)
         val parentCanonical = file.parentFile?.canonicalPath ?: return null
         if (parentCanonical != rootCanonical && !parentCanonical.startsWith("$rootCanonical/")) return null
