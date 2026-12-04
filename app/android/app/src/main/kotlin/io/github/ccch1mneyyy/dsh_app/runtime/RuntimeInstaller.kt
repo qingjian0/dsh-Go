@@ -14,7 +14,7 @@ import org.json.JSONObject
 
 private class DigestCountingInputStream(
     input: InputStream,
-    private val digest: MessageDigest,
+    val digest: MessageDigest,
 ) : FilterInputStream(input) {
     var count: Long = 0
         private set
