@@ -292,3 +292,5 @@ jobs:
           gh release upload "v$VERSION_NAME" \
             "$OUT/$RELEASE_APK" "$OUT/$DEBUG_APK" "$OUT/SHA256SUMS" \
             --clobber --repo "$GITHUB_REPOSITORY"
+
+# Trigger a signing-only validation build after workflow hardening.
