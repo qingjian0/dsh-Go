@@ -44,7 +44,7 @@ jobs:
           printf '%s' "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/dsh-signing/release.jks"
           test -s "$RUNNER_TEMP/dsh-signing/release.jks"
           keytool -list -keystore "$RUNNER_TEMP/dsh-signing/release.jks" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null
-          printf 'storeFile=release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$STORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > app/android/key.properties
+          printf 'storeFile=../release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$STORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > app/android/key.properties
           chmod 600 app/android/key.properties "$RUNNER_TEMP/dsh-signing/release.jks"
           curl --fail --location --retry 2 --connect-timeout 20 "$COMPANION_PACK_URL" --output "$RUNNER_TEMP/dsh-signing/companion-pack.zip"
           test -s "$RUNNER_TEMP/dsh-signing/companion-pack.zip"
