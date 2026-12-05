@@ -1,9 +1,11 @@
-# Builds an ARM64 validation APK from the exact checked-out source.
+# Builds an ARM64 release-mode validation APK from the exact checked-out source.
+# This is NOT a publishable release: no private release keystore or companion pack is
+# available in CI. It is signed with the Android debug key and deliberately omits
+# the separately licensed companion pack. Do not publish this artifact.
 #
-# Signed with the release key when the four DSH_RELEASE_* secrets are present, so the same
-# workflow can produce a publishable APK; without them it is debug-signed validation output
-# and the run says so instead of hiding the fallback. The companion pack is still supplied
-# out of band (tooling/build-apk.sh --no-companion), so a publishable build needs that too.
+# Signed packages come from .github/workflows/release-apk.yml (main), which materializes
+# the ANDROID_* repository secrets. This workflow therefore keeps no signing key of its
+# own; it only asserts which key the artifact ended up with and how large it is.
 name: Android ARM64 APK validation
 
 on:
@@ -25,14 +27,6 @@ env:
   FLUTTER_VERSION: 3.47.7
   NDK_VERSION: 28.2.13676358
   TZ: Asia/Shanghai
-  # Optional release signing: base64 of the .jks plus its three credentials. Leave them
-  # unset for validation builds; the APK is then debug-signed and cannot update a release.
-  DSH_RELEASE_KEYSTORE_B64: ${{ secrets.DSH_RELEASE_KEYSTORE_B64 }}
-  DSH_RELEASE_STORE_PASSWORD: ${{ secrets.DSH_RELEASE_STORE_PASSWORD }}
-  DSH_RELEASE_KEY_ALIAS: ${{ secrets.DSH_RELEASE_KEY_ALIAS }}
-  DSH_RELEASE_KEY_PASSWORD: ${{ secrets.DSH_RELEASE_KEY_PASSWORD }}
-  # Optional guard against silent size regressions (MiB, binary-ish). Empty = report only.
-  APK_SIZE_LIMIT_MB: ''
 
 jobs:
   build:
@@ -42,23 +36,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-
-      - name: Prepare the release keystore (optional)
-        if: env.DSH_RELEASE_KEYSTORE_B64 != ''
-        run: |
-          set -euo pipefail
-          umask 077
-          keystore="$RUNNER_TEMP/dsh-release.jks"
-          printf '%s' "$DSH_RELEASE_KEYSTORE_B64" | base64 -d > "$keystore"
-          test -s "$keystore"
-          cat > app/android/key.properties <<EOF
-          storeFile=$keystore
-          storePassword=$DSH_RELEASE_STORE_PASSWORD
-          keyAlias=$DSH_RELEASE_KEY_ALIAS
-          keyPassword=$DSH_RELEASE_KEY_PASSWORD
-          EOF
-          # The Gradle build refuses a publishable run without a complete key.
-          echo "DSH_REQUIRE_RELEASE_KEY=1" >> "$GITHUB_ENV"
 
       - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
@@ -89,7 +66,7 @@ jobs:
       - name: Verify runtime inputs before APK build
         run: python3 -I tooling/check_runtime_bundle.py arm64
 
-      - name: Build release-mode ARM64 APK
+      - name: Build release-mode ARM64 validation APK
         run: tooling/build-apk.sh --no-companion --no-star
 
       - name: Verify APK signature, package, and native ABI
@@ -102,16 +79,12 @@ jobs:
           test -x "$AAPT2"
           "$APKSIGNER" verify -v "$APK"
           "$APKSIGNER" verify --print-certs "$APK" | tee "$RUNNER_TEMP/certs.txt"
-          # A key.properties that was supplied but not used would produce an APK that no
-          # installed release can update; fail instead of uploading it.
+          # Make the signing key explicit: a debug-signed artifact cannot update an
+          # installed release build, and reviewers should see the fingerprint.
           if grep -q "CN=Android Debug" "$RUNNER_TEMP/certs.txt"; then
-            if [[ -n "${DSH_RELEASE_KEYSTORE_B64:-}" ]]; then
-              echo "::error::release keystore was supplied, but the APK is signed with the Android debug key"
-              exit 1
-            fi
-            echo "::warning title=Debug-signed validation APK::This APK cannot update an installed release build."
+            echo "::warning title=Debug-signed validation APK::Debug key; cannot update an installed release build."
           else
-            grep -E "certificate SHA-256 digest|SHA-256 digest" "$RUNNER_TEMP/certs.txt" || true
+            grep -E "certificate SHA-256 digest" "$RUNNER_TEMP/certs.txt" || true
           fi
           "$AAPT2" dump badging "$APK" | head -n 3
           python3 - "$APK" <<'PY'
@@ -143,17 +116,14 @@ jobs:
           print(f"APK: {total} bytes ({total / 1048576:.1f} MiB)")
           with zipfile.ZipFile(apk) as z:
               entries = [i for i in z.infolist() if not i.is_dir()]
-          top = sorted(entries, key=lambda i: -i.compress_size)[:10]
-          for i in top:
+          for i in sorted(entries, key=lambda i: -i.compress_size)[:10]:
               print(f"  {i.compress_size / 1048576:7.1f} MiB  {i.filename}")
           limit = os.environ.get("APK_SIZE_LIMIT_MB", "").strip()
-          if limit:
-              limit_bytes = int(float(limit) * 1024 * 1024)
-              if total > limit_bytes:
-                  raise SystemExit(f"::error::APK is {total / 1048576:.1f} MiB, over the {limit} MiB limit")
+          if limit and total > int(float(limit) * 1024 * 1024):
+              raise SystemExit(f"::error::APK is {total / 1048576:.1f} MiB, over the {limit} MiB limit")
           PY
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: dsh-go-arm64-release-validation
           path: app/build/app/outputs/flutter-apk/app-arm64-release.apk
