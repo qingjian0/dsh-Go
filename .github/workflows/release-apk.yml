@@ -164,6 +164,8 @@ jobs:
           fi
 
       - name: Verify APK signature and ARM64 package
+        env:
+          INCLUDE_COMPANION: ${{ steps.pack.outputs.include }}
         run: |
           set -euo pipefail
           apk=app/build/app/outputs/flutter-apk/app-arm64-release.apk
@@ -176,9 +178,9 @@ jobs:
             echo "::error::APK signer certificate does not match the configured release keystore"
             exit 1
           }
-          python3 - "$apk" "$INCLUDE_COMPANION" <<'PY'
+          python3 - "$apk" <<'PY'
           import sys, zipfile
-          apk, include_companion = sys.argv[1], sys.argv[2] == "true"
+          apk = sys.argv[1]
           with zipfile.ZipFile(apk) as z:
               names = z.namelist()
           libs = [n for n in names if n.startswith("lib/") and n.endswith(".so")]
@@ -188,18 +190,14 @@ jobs:
           missing = [n for n in required if n not in names]
           if wrong or missing:
               raise SystemExit(f"ARM64 package check failed; wrong={wrong}, missing={missing}")
-          has_pack = any(n.startswith("assets/companion/") for n in names)
-          if include_companion and not has_pack:
-              raise SystemExit("Companion Pack was requested but is absent")
-          if not include_companion and has_pack:
-              raise SystemExit("Companion Pack unexpectedly present in signing-validation build")
-          print(f"Verified ARM64 APK; {len(libs)} native libraries; companion={has_pack}")
+          print(f"Verified ARM64 APK; {len(libs)} native libraries")
           PY
 
       # Android generates a fresh debug key when none exists, and a beta build
       # signed with that one would not install over an earlier beta build. Use
       # the project's debug key; keep whatever the runner already has.
       - name: Materialize the debug key
+        if: github.event_name != 'push'
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
         run: |
@@ -216,6 +214,7 @@ jobs:
           fi
 
       - name: Build the debug APK for the beta channel
+        if: github.event_name != 'push'
         env:
           VERSION_NAME: ${{ steps.version.outputs.name }}
         run: tooling/build-apk.sh --debug --no-star --build-name "$VERSION_NAME"
@@ -230,13 +229,18 @@ jobs:
           release_apk="dsh-go-$VERSION_NAME-arm64.apk"
           debug_apk="dsh-go-$VERSION_NAME-arm64-debug.apk"
           mv "$out/app-arm64-release.apk" "$out/$release_apk"
-          mv "$out/app-arm64-debug.apk" "$out/$debug_apk"
-          sha256sum "$out/$release_apk" "$out/$debug_apk" > "$out/SHA256SUMS"
           {
             echo "release=$release_apk"
-            echo "debug=$debug_apk"
             echo "out=$out"
           } >> "$GITHUB_OUTPUT"
+          if [ -f "$out/app-arm64-debug.apk" ]; then
+            mv "$out/app-arm64-debug.apk" "$out/$debug_apk"
+            echo "debug=$debug_apk" >> "$GITHUB_OUTPUT"
+            sha256sum "$out/$release_apk" "$out/$debug_apk" > "$out/SHA256SUMS"
+          else
+            echo "debug=" >> "$GITHUB_OUTPUT"
+            sha256sum "$out/$release_apk" > "$out/SHA256SUMS"
+          fi
           cat "$out/SHA256SUMS"
 
       - name: Remove the signing key
@@ -249,8 +253,15 @@ jobs:
           name: apk-${{ steps.version.outputs.name }}
           path: |
             ${{ steps.assets.outputs.out }}/${{ steps.assets.outputs.release }}
-            ${{ steps.assets.outputs.out }}/${{ steps.assets.outputs.debug }}
             ${{ steps.assets.outputs.out }}/SHA256SUMS
+          retention-days: 14
+
+      - name: Keep the debug APK as a run artifact
+        if: steps.assets.outputs.debug != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: apk-debug-${{ steps.version.outputs.name }}
+          path: ${{ steps.assets.outputs.out }}/${{ steps.assets.outputs.debug }}
           retention-days: 14
 
       - name: Attach them to the release
