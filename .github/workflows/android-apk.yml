@@ -34,6 +34,28 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Materialize the release keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${KEYSTORE_BASE64:?missing ANDROID_KEYSTORE_BASE64}"
+          store="$RUNNER_TEMP/release.jks"
+          printf %s "$KEYSTORE_BASE64" | base64 -d > "$store"
+          test -s "$store"
+          cat > app/android/key.properties <<EOF
+          storeFile=$store
+          storePassword=$STORE_PASSWORD
+          keyAlias=$KEY_ALIAS
+          keyPassword=$KEY_PASSWORD
+          EOF
+          echo "Keystore alias: $KEY_ALIAS"
+
+
       - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
           distribution: temurin
@@ -76,6 +98,10 @@ jobs:
           test -x "$AAPT2"
           "$APKSIGNER" verify -v "$APK"
           "$APKSIGNER" verify --print-certs "$APK" | tee "$RUNNER_TEMP/certs.txt"
+          if grep -q "CN=Android Debug" "$RUNNER_TEMP/certs.txt"; then
+            echo "::error::the APK is signed with the Android debug key"; exit 1
+          fi
+          grep -E "certificate SHA-256 digest" "$RUNNER_TEMP/certs.txt" | tee "$RUNNER_TEMP/certs.txt"
           if grep -q "CN=Android Debug" "$RUNNER_TEMP/certs.txt"; then
             echo "::warning title=Debug-signed validation APK::Debug key; cannot update an installed release build."
           else
