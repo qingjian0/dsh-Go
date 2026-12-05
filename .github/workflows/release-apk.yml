@@ -49,15 +49,46 @@ env:
 jobs:
   apk:
     name: Build the release and debug APKs
-    # The only runner carrying this label, so a release does not wait behind
-    # the CI queue on the other two. It still takes CI jobs when idle.
-    runs-on: [self-hosted, dsh-go-release]
+    # Signing-only validation can use GitHub-hosted Linux; distributable releases
+    # keep the dedicated runner because the licensed Companion Pack is stored there.
+    runs-on: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.include_companion == false)) && 'ubuntu-24.04' || 'self-hosted' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.event.release.tag_name || github.sha }}
           persist-credentials: false
+
+      # Hosted signing-validation path: mirror the pinned Android toolchain used
+      # by android-apk.yml. Release builds with the local Companion Pack stay self-hosted.
+      - name: Set up Java for hosted signing validation
+        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.include_companion == false)
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Flutter for hosted signing validation
+        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.include_companion == false)
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: '3.47.7'
+          channel: stable
+          cache: true
+
+      - name: Install the pinned Android NDK on hosted runner
+        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.include_companion == false)
+        run: |
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358"
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      - name: Resolve Flutter dependencies on hosted runner
+        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.include_companion == false)
+        working-directory: app
+        run: |
+          flutter pub get --enforce-lockfile
+          printf 'sdk.dir=%s\nflutter.sdk=%s\n' "$ANDROID_HOME" "$FLUTTER_ROOT" > android/local.properties
 
       - name: Read the version name
         id: version
