@@ -1,0 +1,127 @@
+# Builds an ARM64 release-mode validation APK from the exact checked-out source.
+# This is NOT a publishable release: no private release keystore or companion pack is
+# available in CI. It is signed with the Android debug key and deliberately omits
+# the separately licensed companion pack. Do not publish this artifact.
+# Signed distributable packages are built by release-apk.yml on the self-hosted release runner.
+name: Android ARM64 APK validation
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev/full-implementation]
+    paths:
+      - '.github/workflows/android-apk.yml'
+      - 'runtime/build-runtime.sh'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-apk-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: 3.47.7
+  NDK_VERSION: 28.2.13676358
+  TZ: Asia/Shanghai
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Install the pinned Android NDK
+        run: |
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "ndk;${NDK_VERSION}"
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Resolve Flutter dependencies
+        working-directory: app
+        run: |
+          flutter pub get --enforce-lockfile
+          printf 'sdk.dir=%s\nflutter.sdk=%s\n' "$ANDROID_HOME" "$FLUTTER_ROOT" > android/local.properties
+
+      - name: Build the bundled ARM64 runtime
+        run: runtime/build-runtime.sh arm64-v8a
+
+      - name: Verify runtime inputs before APK build
+        run: python3 -I tooling/check_runtime_bundle.py arm64
+
+      - name: Build release-mode ARM64 validation APK
+        run: tooling/build-apk.sh --no-companion --no-star
+
+      - name: Verify APK signature, package, and native ABI
+        run: |
+          APK=app/build/app/outputs/flutter-apk/app-arm64-release.apk
+          test -s "$APK"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -mindepth 2 -maxdepth 2 -name apksigner | sort -V | tail -n 1)"
+          AAPT2="$(find "$ANDROID_HOME/build-tools" -mindepth 2 -maxdepth 2 -name aapt2 | sort -V | tail -n 1)"
+          test -x "$APKSIGNER"
+          test -x "$AAPT2"
+          "$APKSIGNER" verify -v "$APK"
+          "$APKSIGNER" verify --print-certs "$APK" | tee "$RUNNER_TEMP/certs.txt"
+          if grep -q "CN=Android Debug" "$RUNNER_TEMP/certs.txt"; then
+            echo "::warning title=Debug-signed validation APK::Debug key; cannot update an installed release build."
+          else
+            grep -E "certificate SHA-256 digest" "$RUNNER_TEMP/certs.txt" || true
+          fi
+          "$AAPT2" dump badging "$APK" | head -n 3
+          python3 - "$APK" <<'PY'
+          import sys, zipfile
+          apk = sys.argv[1]
+          with zipfile.ZipFile(apk) as z:
+              names = z.namelist()
+          native = sorted(n for n in names if n.startswith("lib/") and n.endswith(".so"))
+          wrong = [n for n in native if not n.startswith("lib/arm64-v8a/")]
+          if wrong:
+              raise SystemExit("unexpected non-ARM64 native libraries: " + ", ".join(wrong))
+          required = ("lib/arm64-v8a/libproot.so", "lib/arm64-v8a/libproot-loader.so",
+                      "lib/arm64-v8a/libtawcroot.so")
+          missing = [n for n in required if n not in names]
+          if missing:
+              raise SystemExit("missing required native libraries: " + ", ".join(missing))
+          print(f"APK ABI check passed: {len(native)} native libraries, ARM64 only")
+          PY
+          sha256sum "$APK"
+          ls -lh "$APK"
+
+      - name: Report APK size
+        run: |
+          APK=app/build/app/outputs/flutter-apk/app-arm64-release.apk
+          python3 - "$APK" <<'PY'
+          import os, sys, zipfile
+          apk = sys.argv[1]
+          total = os.path.getsize(apk)
+          print(f"APK: {total} bytes ({total / 1048576:.1f} MiB)")
+          with zipfile.ZipFile(apk) as z:
+              entries = [i for i in z.infolist() if not i.is_dir()]
+          for i in sorted(entries, key=lambda i: -i.compress_size)[:10]:
+              print(f"  {i.compress_size / 1048576:7.1f} MiB  {i.filename}")
+          limit = os.environ.get("APK_SIZE_LIMIT_MB", "").strip()
+          if limit and total > int(float(limit) * 1024 * 1024):
+              raise SystemExit(f"::error::APK is {total / 1048576:.1f} MiB, over the {limit} MiB limit")
+          PY
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dsh-go-arm64-release-validation
+          path: app/build/app/outputs/flutter-apk/app-arm64-release.apk
+          retention-days: 14
+          if-no-files-found: error
+          compression-level: 0

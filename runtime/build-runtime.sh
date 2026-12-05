@@ -65,6 +65,8 @@ UBUNTU_MIRROR="https://mirrors.tuna.tsinghua.edu.cn/ubuntu-cdimage/ubuntu-base/r
 NODE_MIRROR="https://npmmirror.com/mirrors/node"
 NPM_REGISTRY="https://registry.npmmirror.com"
 TERMUX_REPO="https://packages.termux.dev/apt/termux-main"
+TERMUX_REPO_FALLBACK="https://packages-cf.termux.dev/apt/termux-main"
+TERMUX_REPO_ARCHIVE="https://mirrors.sau.edu.cn/termux/apt/termux-main"  # immutable SHA-256 checked archive mirror
 UBUNTU_ARCHIVE_AMD64="https://mirrors.tuna.tsinghua.edu.cn/ubuntu"        # InRelease verified with gpgv
 UBUNTU_ARCHIVE_ARM64="https://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports"
 UBUNTU_DEB_FALLBACK="https://launchpad.net/ubuntu/+archive/primary/+files"
@@ -118,7 +120,7 @@ fetch() {
   if [[ -n "$want" && -n "$RUNTIME_INPUT_STORE_URL" ]]; then
     retained="${RUNTIME_INPUT_STORE_URL%/}/sha256-$want"
   fi
-  for candidate in "$url" "${4:-}" "$retained"; do
+  for candidate in "$url" "${4:-}" "${5:-}" "$retained"; do
     [[ -n "$candidate" ]] || continue
     log "download $candidate"
     if curl -fL --retry 3 --retry-delay 2 --connect-timeout 20 -sS -o "$dest.part" "$candidate"; then
@@ -189,7 +191,11 @@ termux_deb() {  # $1 = package, $2 = version, $3 = termux arch; echoes path
     [[ -n "$rec" ]] || die "Termux index no longer has $pkg $ver for $arch (bump the pin in build-runtime.sh)"
     file="$(sed -n 's/^Filename: //p' <<<"$rec")"; pin="$(sed -n 's/^SHA256: //p' <<<"$rec")"
   fi
-  fetch "$TERMUX_REPO/$file" "$dest" "$pin"
+  local archive_fallback=""
+  # The primary and Cloudflare pools have already rotated past this pinned proot build.
+  # Keep the original bytes reproducible via an archive mirror; fetch() verifies PIN before use.
+  if [[ "$pkg" == "proot" ]]; then archive_fallback="$TERMUX_REPO_ARCHIVE/$file"; fi
+  fetch "$TERMUX_REPO/$file" "$dest" "$pin" "$TERMUX_REPO_FALLBACK/$file" "$archive_fallback"
   printf '%s' "$dest"
 }
 

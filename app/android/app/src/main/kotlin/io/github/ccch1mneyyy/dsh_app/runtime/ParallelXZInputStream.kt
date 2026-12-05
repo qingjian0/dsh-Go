@@ -61,6 +61,10 @@ internal class ParallelXZInputStream private constructor(
     }
 
     override fun read(bytes: ByteArray, off: Int, len: Int): Int {
+        // Match InputStream's argument contract even after the final block has been consumed.
+        if (off < 0 || len < 0 || off > bytes.size - len) {
+            throw IndexOutOfBoundsException("off=$off len=$len size=${bytes.size}")
+        }
         if (closed) throw IOException("xz stream closed")
         if (len == 0) return 0
         try {
@@ -88,14 +92,40 @@ internal class ParallelXZInputStream private constructor(
         }
     }
 
+    @Synchronized
     override fun close() {
         if (closed) return
         closed = true
         recycled = null
         workers.forEach { it.shutdownNow() }
-        // A decoder isn't safe to close under a read; a block read stops within 64 KiB.
-        workers.forEach { it.awaitTermination(1, TimeUnit.MINUTES) }
-        try { decoders[0].close() } finally { decoders[1].close() }
+
+        // Never close a decoder while its worker may still be reading it. Await uninterruptibly,
+        // then restore the caller's interrupt flag after both decoders have been closed.
+        var interrupted = false
+        try {
+            workers.forEach { worker ->
+                while (!worker.isTerminated) {
+                    try {
+                        worker.awaitTermination(1, TimeUnit.MINUTES)
+                    } catch (_: InterruptedException) {
+                        interrupted = true
+                    }
+                }
+            }
+
+            var failure: Throwable? = null
+            try { decoders[0].close() } catch (t: Throwable) { failure = t }
+            try { decoders[1].close() } catch (t: Throwable) {
+                val prior = failure
+                if (prior == null) failure = t else prior.addSuppressed(t)
+            }
+            failure?.let {
+                if (it is IOException) throw it
+                throw IOException("failed to close xz decoders", it)
+            }
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt()
+        }
     }
 
     companion object {

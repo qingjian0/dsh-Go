@@ -12,11 +12,21 @@ val keyProps = Properties().apply {
     rootProject.file("key.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
 }
 
-// Debug builds use the release key only when it is all there; they are never the build
-// that should stop over a half-filled key.properties.
-// A password may be nothing but spaces; a path or an alias may not.
-val hasWholeReleaseKey = listOf("storeFile", "keyAlias").all { !keyProps.getProperty(it).isNullOrBlank() } &&
-    listOf("storePassword", "keyPassword").all { !keyProps.getProperty(it).isNullOrEmpty() } &&
+// A password may be empty only if the keystore explicitly uses an empty password;
+// paths and aliases must be non-blank.
+val missingKeyFields = listOf("storeFile", "keyAlias", "storePassword", "keyPassword")
+    .filter { keyProps.getProperty(it).isNullOrBlank() }
+
+// Release CI must never silently fall back to the Android debug key.
+val requireReleaseKey = providers.environmentVariable("DSH_REQUIRE_RELEASE_KEY").orNull == "1"
+if (requireReleaseKey && (keyProps.isEmpty || missingKeyFields.isNotEmpty())) {
+    throw GradleException(
+        "DSH_REQUIRE_RELEASE_KEY=1, but app/android/key.properties is " +
+            (if (keyProps.isEmpty) "missing" else "incomplete (missing ${missingKeyFields.joinToString(", ")})"),
+    )
+}
+
+val hasWholeReleaseKey = keyProps.isNotEmpty() && missingKeyFields.isEmpty() &&
     file(keyProps.getProperty("storeFile")).exists()
 
 // Side-by-side test builds (tooling/build-apk.sh --side): their own package and launcher
@@ -163,8 +173,11 @@ android {
             if (hasWholeReleaseKey) signingConfig = signingConfigs.getByName("release")
         }
         release {
-            // Use the release key when configured; local builds without key.properties fall back to debug.
-            signingConfig = signingConfigs.getByName(if (keyProps.isEmpty) "debug" else "release")
+            // Local validation may fall back to debug; release CI refuses that via the hard gate above.
+            if (!hasWholeReleaseKey) {
+                logger.warn("release build is debug-signed: app/android/key.properties is missing or incomplete")
+            }
+            signingConfig = signingConfigs.getByName(if (hasWholeReleaseKey) "release" else "debug")
             // Ours on top of Flutter's: phone control's privileged process and
             // its TLS libraries are reached by class name (see the file).
             proguardFiles("proguard-rules.pro")

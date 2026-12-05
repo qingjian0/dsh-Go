@@ -40,6 +40,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
 
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "dsh-runtime") }
+    private val installRequests = InstallRequestCallbacks()
     private val sinks = LinkedHashSet<EventSink>()
     private val statusPublishLock = Any()
     private val logDir = File(app.filesDir, "runtime/logs")
@@ -263,7 +264,13 @@ class RuntimeController private constructor(private val app: Context) : DshProce
 
     /** [dropKept]: give up what a reset kept but cannot be put back (see [KeepFailed]). */
     @Synchronized fun install(dropKept: Boolean = false, onDone: (Throwable?) -> Unit) {
-        if (phase == Phase.INSTALLING) return onDone(null)
+        if (phase == Phase.INSTALLING) {
+            // Join only an install with identical destructive semantics. A caller must never
+            // receive success while the shared operation is still running.
+            val conflict = installRequests.join(dropKept, onDone)
+            if (conflict != null) return onDone(conflict)
+            return
+        }
         val current = runCatching { installer.isCurrent() }.getOrElse { return onDone(it) }
         if (current && phase != Phase.ERROR && !resetting) {
             if (phase == Phase.NOT_INSTALLED) setPhase(Phase.INSTALLED)
@@ -272,8 +279,10 @@ class RuntimeController private constructor(private val app: Context) : DshProce
         if (process != null || resetting || phase in setOf(Phase.STARTING, Phase.RUNNING, Phase.STOPPING)) {
             return onDone(RuntimeUpgradeBlocked("running"))
         }
+        installRequests.begin(dropKept, onDone)
         setPhase(Phase.INSTALLING)
         worker.execute {
+            var installFailure: Throwable? = null
             try {
                 log("[dsh-app] unpacking runtime ${manifest.runtimeVersion} (${manifest.abi})", "system")
                 val started = System.currentTimeMillis()
@@ -289,15 +298,19 @@ class RuntimeController private constructor(private val app: Context) : DshProce
                 error = null
                 // A new runtime may well fix what failed before.
                 strikes = 0
-                failure = null
+                this@RuntimeController.failure = null
                 prefs.edit().putInt(K_STRIKES, 0).remove(K_FAILURE).apply()
                 setPhase(Phase.INSTALLED)
-                main.post { onDone(null) }
             } catch (e: Throwable) {
+                installFailure = e
                 error = "install failed: ${e.message}"
                 log("[dsh-app] ${error}", "system")
                 setPhase(Phase.ERROR)
-                main.post { onDone(e) }
+            } finally {
+                val callbacks = installRequests.finish()
+                main.post {
+                    callbacks.forEach { callback -> runCatching { callback(installFailure) } }
+                }
             }
         }
     }

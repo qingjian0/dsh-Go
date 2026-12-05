@@ -41,6 +41,37 @@ class ParallelXZInputStreamTest {
         RandomAccessFile(file, "rw").use { raw -> raw.seek(at); val b = raw.read(); raw.seek(at); raw.write(b xor 1) }
     }
 
+    @Test fun readValidatesBufferBoundsBeforeAndAfterEndOfStream() = Fixture().use { f ->
+        f.archive(List(2) { pattern(it, 32) })
+        ParallelXZInputStream.open(f::factory).use { stream ->
+            assertThrows(IndexOutOfBoundsException::class.java) { stream.read(ByteArray(1), 2, 0) }
+            assertThrows(IndexOutOfBoundsException::class.java) { stream.read(ByteArray(1), 0, -1) }
+            assertArrayEquals(pattern(0, 32).plus(pattern(1, 32)), stream.readBytes())
+            assertEquals(0, stream.read(ByteArray(0), 0, 0))
+            assertThrows(IndexOutOfBoundsException::class.java) { stream.read(ByteArray(0), 1, 0) }
+        }
+        f.allClosed()
+    }
+
+    @Test fun closePreservesInterruptAndClosesBothDecoders() = Fixture().use { f ->
+        f.archive(List(2) { pattern(it, 4 * 1024 * 1024) })
+        val stream = ParallelXZInputStream.open(f::factory)
+        val interrupted = java.util.concurrent.atomic.AtomicBoolean(false)
+        val failure = java.util.concurrent.atomic.AtomicReference<Throwable?>()
+        val closer = Thread {
+            Thread.currentThread().interrupt()
+            try { stream.close() } catch (t: Throwable) { failure.set(t) }
+            interrupted.set(Thread.currentThread().isInterrupted)
+        }
+        closer.start()
+        closer.join(10_000)
+        assertFalse("close did not finish", closer.isAlive)
+        assertNull(failure.get())
+        assertTrue("close must preserve the caller's interrupt flag", interrupted.get())
+        stream.close()
+        f.allClosed()
+    }
+
     @Test fun orderedBytesAcrossEightBlocksAndProgressCompletesOnlyOnConsumption() = Fixture().use { f ->
         val blocks = List(8) { pattern(it) }; f.archive(blocks)
         val progress = mutableListOf<Long>()
