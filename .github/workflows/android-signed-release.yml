@@ -1,0 +1,132 @@
+name: Android ARM64 signed release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-arm64-signed-release
+  cancel-in-progress: false
+
+env:
+  FLUTTER_VERSION: 3.47.7
+  NDK_VERSION: 28.2.13676358
+  TZ: Asia/Shanghai
+
+jobs:
+  signed-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: dev/full-implementation
+          persist-credentials: false
+
+      - name: Require signing and companion secrets
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          COMPANION_PACK_URL: ${{ secrets.COMPANION_PACK_URL }}
+        run: |
+          set -euo pipefail
+          for name in KEYSTORE_B64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD COMPANION_PACK_URL; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Required repository secret is missing: $name (map it to the documented secret name)."
+              exit 1
+            fi
+          done
+          mkdir -p "$RUNNER_TEMP/dsh-signing"
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/dsh-signing/release.jks"
+          test -s "$RUNNER_TEMP/dsh-signing/release.jks"
+          keytool -list -keystore "$RUNNER_TEMP/dsh-signing/release.jks" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null
+          printf 'storeFile=release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$STORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > app/android/key.properties
+          chmod 600 app/android/key.properties "$RUNNER_TEMP/dsh-signing/release.jks"
+          curl --fail --location --retry 2 --connect-timeout 20 "$COMPANION_PACK_URL" --output "$RUNNER_TEMP/dsh-signing/companion-pack.zip"
+          test -s "$RUNNER_TEMP/dsh-signing/companion-pack.zip"
+          echo "DSH_COMPANION_PACK=$RUNNER_TEMP/dsh-signing/companion-pack.zip" >> "$GITHUB_ENV"
+          echo "DSH_REQUIRE_RELEASE_SIGNING=1" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Install the pinned Android NDK
+        run: |
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "ndk;${NDK_VERSION}"
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Resolve Flutter dependencies
+        working-directory: app
+        run: |
+          flutter pub get --enforce-lockfile
+          printf 'sdk.dir=%s\nflutter.sdk=%s\n' "$ANDROID_HOME" "$FLUTTER_ROOT" > android/local.properties
+
+      - name: Build the bundled ARM64 runtime
+        run: runtime/build-runtime.sh arm64-v8a
+
+      - name: Verify runtime inputs
+        run: python3 -I tooling/check_runtime_bundle.py arm64
+
+      - name: Build signed ARM64 release with licensed companion pack
+        run: tooling/build-apk.sh --no-star
+
+      - name: Verify release signature, certificate, ABI, companion, and checksum
+        env:
+          EXPECTED_CERT_SHA256: ${{ secrets.ANDROID_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          APK=app/build/app/outputs/flutter-apk/app-arm64-release.apk
+          test -s "$APK"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -mindepth 2 -maxdepth 2 -name apksigner | sort -V | tail -n 1)"
+          test -x "$APKSIGNER"
+          "$APKSIGNER" verify --verbose --print-certs "$APK" | tee "$RUNNER_TEMP/apksigner.txt"
+          CERT="$(sed -n 's/.*Signer #1 certificate SHA-256 digest: *//p' "$RUNNER_TEMP/apksigner.txt" | head -n 1 | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]')"
+          test -n "$CERT" || { echo "::error::Could not read signer certificate SHA-256"; exit 1; }
+          if [[ -n "$EXPECTED_CERT_SHA256" ]]; then
+            EXPECTED="$(printf '%s' "$EXPECTED_CERT_SHA256" | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]')"
+            [[ "$CERT" == "$EXPECTED" ]] || { echo "::error::APK certificate differs from configured expected certificate"; exit 1; }
+          fi
+          python3 - "$APK" <<'PY'
+          import sys, zipfile
+          apk=sys.argv[1]
+          with zipfile.ZipFile(apk) as z:
+              names=z.namelist()
+          libs=[n for n in names if n.startswith("lib/") and n.endswith(".so")]
+          wrong=[n for n in libs if not n.startswith("lib/arm64-v8a/")]
+          required=("lib/arm64-v8a/libproot.so","lib/arm64-v8a/libproot-loader.so","lib/arm64-v8a/libtawcroot.so")
+          missing=[n for n in required if n not in names]
+          if wrong or missing:
+              raise SystemExit(f"ABI check failed; wrong={wrong}, missing={missing}")
+          if not any(n.startswith("assets/companion/") for n in names):
+              raise SystemExit("Companion Pack assets are absent from APK")
+          print(f"Verified ARM64-only native libraries: {len(libs)}; companion assets present")
+          PY
+          echo "Certificate SHA-256: $CERT"
+          sha256sum "$APK"
+          ls -lh "$APK"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dsh-go-arm64-signed-release
+          path: app/build/app/outputs/flutter-apk/app-arm64-release.apk
+          retention-days: 30
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Remove temporary signing material
+        if: always()
+        run: |
+          rm -f app/android/key.properties "$RUNNER_TEMP/dsh-signing/release.jks" "$RUNNER_TEMP/dsh-signing/companion-pack.zip"
