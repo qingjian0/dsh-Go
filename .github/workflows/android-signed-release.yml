@@ -2,6 +2,10 @@ name: Android ARM64 signed release
 
 on:
   workflow_dispatch:
+  push:
+    branches: [dev/full-implementation]
+    paths:
+      - '.github/workflows/android-signed-release.yml'
 
 permissions:
   contents: read
