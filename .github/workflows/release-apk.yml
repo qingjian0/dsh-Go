@@ -26,6 +26,11 @@ on:
         required: false
         default: false
         type: boolean
+      build_debug:
+        description: Also build the debug APK (requires the runner's debug key)
+        required: false
+        default: true
+        type: boolean
   push:
     branches: [dev/full-implementation]
     paths:
@@ -74,17 +79,23 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           DISPATCH_INCLUDE: ${{ inputs.include_companion }}
           UPLOAD_RELEASE: ${{ inputs.upload_release }}
+          DISPATCH_DEBUG: ${{ inputs.build_debug }}
         run: |
           set -euo pipefail
           include=false
           if [ "$EVENT_NAME" = "release" ] || [ "$DISPATCH_INCLUDE" = "true" ]; then
             include=true
           fi
-          if [ "$UPLOAD_RELEASE" = "true" ] && [ "$include" != "true" ]; then
-            echo "::error::A distributable release must include the licensed Companion Pack."
+          build_debug=false
+          if [ "$EVENT_NAME" = "release" ] || [ "$DISPATCH_DEBUG" = "true" ]; then
+            build_debug=true
+          fi
+          if [ "$UPLOAD_RELEASE" = "true" ] && { [ "$include" != "true" ] || [ "$build_debug" != "true" ]; }; then
+            echo "::error::A distributable release must include the Companion Pack and debug APK."
             exit 1
           fi
           echo "include=$include" >> "$GITHUB_OUTPUT"
+          echo "build_debug=$build_debug" >> "$GITHUB_OUTPUT"
 
       # The licensed pack is 4.5 MB, past the 48 KB secret limit, so it lives
       # on the runner (DSH_COMPANION_PACK points elsewhere if needed). Fail here
@@ -151,7 +162,7 @@ jobs:
           key: ${{ steps.runtime-cache.outputs.cache-primary-key }}
 
       - name: Remove stale debug APK for signing-only push validation
-        if: github.event_name == 'push'
+        if: steps.pack.outputs.build_debug != 'true'
         run: rm -f app/build/app/outputs/flutter-apk/app-arm64-debug.apk
 
       - name: Build the signed arm64 APK
@@ -201,7 +212,7 @@ jobs:
       # signed with that one would not install over an earlier beta build. Use
       # the project's debug key; keep whatever the runner already has.
       - name: Materialize the debug key
-        if: github.event_name != 'push'
+        if: steps.pack.outputs.build_debug == 'true'
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
         run: |
