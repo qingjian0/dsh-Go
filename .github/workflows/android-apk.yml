@@ -2,6 +2,7 @@
 # This is NOT a publishable release: no private release keystore or companion pack is
 # available in CI. It is signed with the Android debug key and deliberately omits
 # the separately licensed companion pack. Do not publish this artifact.
+# Signed distributable packages are built by release-apk.yml on the self-hosted release runner.
 name: Android ARM64 APK validation
 
 on:
@@ -74,7 +75,12 @@ jobs:
           test -x "$APKSIGNER"
           test -x "$AAPT2"
           "$APKSIGNER" verify -v "$APK"
-          "$APKSIGNER" verify --print-certs "$APK"
+          "$APKSIGNER" verify --print-certs "$APK" | tee "$RUNNER_TEMP/certs.txt"
+          if grep -q "CN=Android Debug" "$RUNNER_TEMP/certs.txt"; then
+            echo "::warning title=Debug-signed validation APK::Debug key; cannot update an installed release build."
+          else
+            grep -E "certificate SHA-256 digest" "$RUNNER_TEMP/certs.txt" || true
+          fi
           "$AAPT2" dump badging "$APK" | head -n 3
           python3 - "$APK" <<'PY'
           import sys, zipfile
@@ -95,7 +101,24 @@ jobs:
           sha256sum "$APK"
           ls -lh "$APK"
 
-      - uses: actions/upload-artifact@v4
+      - name: Report APK size
+        run: |
+          APK=app/build/app/outputs/flutter-apk/app-arm64-release.apk
+          python3 - "$APK" <<'PY'
+          import os, sys, zipfile
+          apk = sys.argv[1]
+          total = os.path.getsize(apk)
+          print(f"APK: {total} bytes ({total / 1048576:.1f} MiB)")
+          with zipfile.ZipFile(apk) as z:
+              entries = [i for i in z.infolist() if not i.is_dir()]
+          for i in sorted(entries, key=lambda i: -i.compress_size)[:10]:
+              print(f"  {i.compress_size / 1048576:7.1f} MiB  {i.filename}")
+          limit = os.environ.get("APK_SIZE_LIMIT_MB", "").strip()
+          if limit and total > int(float(limit) * 1024 * 1024):
+              raise SystemExit(f"::error::APK is {total / 1048576:.1f} MiB, over the {limit} MiB limit")
+          PY
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: dsh-go-arm64-release-validation
           path: app/build/app/outputs/flutter-apk/app-arm64-release.apk
