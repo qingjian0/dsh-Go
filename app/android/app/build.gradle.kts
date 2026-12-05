@@ -17,17 +17,20 @@ val keyProps = Properties().apply {
 val missingKeyFields = listOf("storeFile", "keyAlias", "storePassword", "keyPassword")
     .filter { keyProps.getProperty(it).isNullOrBlank() }
 
-// Release CI must never silently fall back to the Android debug key.
-val requireReleaseKey = providers.environmentVariable("DSH_REQUIRE_RELEASE_KEY").orNull == "1"
-if (requireReleaseKey && (keyProps.isEmpty || missingKeyFields.isNotEmpty())) {
-    throw GradleException(
-        "DSH_REQUIRE_RELEASE_KEY=1, but app/android/key.properties is " +
-            (if (keyProps.isEmpty) "missing" else "incomplete (missing ${missingKeyFields.joinToString(", ")})"),
-    )
-}
-
 val hasWholeReleaseKey = keyProps.isNotEmpty() && missingKeyFields.isEmpty() &&
     file(keyProps.getProperty("storeFile")).exists()
+
+// Release CI must never silently fall back to the Android debug key, including
+// when all properties exist but the referenced keystore file does not.
+val requireReleaseKey = providers.environmentVariable("DSH_REQUIRE_RELEASE_KEY").orNull == "1"
+if (requireReleaseKey && !hasWholeReleaseKey) {
+    val reason = when {
+        keyProps.isEmpty -> "key.properties is missing"
+        missingKeyFields.isNotEmpty() -> "key.properties is incomplete (missing ${missingKeyFields.joinToString(", ")})"
+        else -> "the keystore file referenced by storeFile does not exist"
+    }
+    throw GradleException("DSH_REQUIRE_RELEASE_KEY=1, but $reason")
+}
 
 // Side-by-side test builds (tooling/build-apk.sh --side): their own package and launcher
 // name, so they install next to the released app instead of over it. Same signing key.
