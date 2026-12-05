@@ -19,6 +19,13 @@ val hasWholeReleaseKey = listOf("storeFile", "keyAlias").all { !keyProps.getProp
     listOf("storePassword", "keyPassword").all { !keyProps.getProperty(it).isNullOrEmpty() } &&
     file(keyProps.getProperty("storeFile")).exists()
 
+// CI signed-release jobs must never silently fall back to the Android debug key.
+if (providers.environmentVariable("DSH_REQUIRE_RELEASE_SIGNING").orNull == "1") {
+    check(hasWholeReleaseKey) {
+        "DSH_REQUIRE_RELEASE_SIGNING=1 but app/android/key.properties is missing, incomplete, or points to a missing keystore"
+    }
+}
+
 // Side-by-side test builds (tooling/build-apk.sh --side): their own package and launcher
 // name, so they install next to the released app instead of over it. Same signing key.
 val sideBuild = providers.environmentVariable("DSH_SIDE_BUILD").orNull == "1"
