@@ -229,7 +229,7 @@ jobs:
           fi
 
       - name: Build the debug APK for the beta channel
-        if: github.event_name != 'push'
+        if: steps.pack.outputs.build_debug == 'true'
         env:
           VERSION_NAME: ${{ steps.version.outputs.name }}
         run: tooling/build-apk.sh --debug --no-star --build-name "$VERSION_NAME"
