@@ -150,6 +150,10 @@ jobs:
           path: runtime/.cache
           key: ${{ steps.runtime-cache.outputs.cache-primary-key }}
 
+      - name: Remove stale debug APK for signing-only push validation
+        if: github.event_name == 'push'
+        run: rm -f app/build/app/outputs/flutter-apk/app-arm64-debug.apk
+
       - name: Build the signed arm64 APK
         env:
           VERSION_NAME: ${{ steps.version.outputs.name }}
